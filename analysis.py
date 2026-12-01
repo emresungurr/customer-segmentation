@@ -3,6 +3,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 import seaborn as sns
 from scipy.stats import zscore
+from scipy.stats import mannwhitneyu, kruskal, spearmanr
+from sklearn.preprocessing import StandardScaler
+from sklearn.cluster import KMeans
+from sklearn.metrics import silhouette_score
 
 # 2.1 - Loading the Data
 
@@ -1547,6 +1551,336 @@ for metric, title, xlabel, color in segment_charts:
     plt.ylabel("Customer Segment")
     plt.ticklabel_format(style="plain", axis="x")
     plt.tight_layout()
+
+
+
+# 8 - Statistical Analysis
+
+alpha = 0.05
+
+# 8.1 - Mann-Whitney U Test
+
+rfm["customer_aov"] = (
+    rfm["monetary"] / rfm["frequency"]
+)
+
+one_time = rfm.loc[
+    rfm["frequency"] == 1, "customer_aov"
+]
+
+repeat = rfm.loc[
+    rfm["frequency"] > 1, "customer_aov"
+]
+
+u_stat, p_value = mannwhitneyu(
+    repeat,
+    one_time,
+    alternative="two-sided"
+)
+
+# Rank-biserial correlation effect size
+effect_size = (
+    2 * u_stat / (len(repeat) * len(one_time)) - 1
+)
+
+print("\n===== MANN-WHITNEY U TEST =====")
+
+print("One-Time Customers:", len(one_time))
+print("Repeat Customers:", len(repeat))
+
+print("One-Time Median AOV:", round(one_time.median(), 2))
+print("Repeat Median AOV:", round(repeat.median(), 2))
+
+print("U Statistic:", round(u_stat, 2))
+print("P-Value:", f"{p_value:.6e}")
+print("Effect Size:", round(effect_size, 4))
+
+print(
+    "Decision:",
+    "Reject H0" if p_value < alpha
+    else "Fail to Reject H0"
+)
+
+
+# 8.2 - Kruskal-Wallis Test
+
+# Assign each customer to their latest observed state
+
+latest_state = (
+    rfm_data
+    .sort_values(["order_purchase_timestamp", "order_id"])
+    .drop_duplicates("customer_unique_id", keep="last")
+    [["customer_unique_id", "customer_state"]]
+)
+
+rfm_geo = rfm.merge(
+    latest_state,
+    on="customer_unique_id",
+    how="inner",
+    validate="one_to_one"
+)
+
+top_states = (
+    rfm_geo["customer_state"]
+    .value_counts()
+    .head(5)
+    .index
+)
+
+state_groups = [
+    rfm_geo.loc[
+        rfm_geo["customer_state"] == state,
+        "monetary"
+    ]
+    for state in top_states
+]
+
+h_stat, p_value = kruskal(*state_groups)
+
+n = sum(len(group) for group in state_groups)
+k = len(state_groups)
+
+epsilon_squared = max(
+    0, (h_stat - k + 1) / (n - k)
+)
+
+print("\n===== KRUSKAL-WALLIS TEST =====")
+
+print("Selected States:", list(top_states))
+
+print(
+    rfm_geo[
+        rfm_geo["customer_state"].isin(top_states)
+    ]
+    .groupby("customer_state")["monetary"]
+    .agg(["count", "mean", "median"])
+    .round(2)
+)
+
+print("H Statistic:", round(h_stat, 4))
+print("P-Value:", f"{p_value:.6e}")
+print("Effect Size:", round(epsilon_squared, 4))
+
+print(
+    "Decision:",
+    "Reject H0" if p_value < alpha
+    else "Fail to Reject H0"
+)
+
+
+# 8.3 - Spearman Correlation
+
+correlation_pairs = [
+    ("recency", "monetary"),
+    ("frequency", "monetary"),
+    ("recency", "frequency")
+]
+
+print("\n===== SPEARMAN CORRELATION =====")
+
+for x, y in correlation_pairs:
+
+    rho, p_value = spearmanr(
+        rfm[x],
+        rfm[y]
+    )
+
+    print(f"\n{x} vs {y}")
+    print("Correlation:", round(rho, 4))
+    print("P-Value:", f"{p_value:.6e}")
+
+
+# 8.4 - Statistical Visualization
+
+plt.figure(figsize=(10, 6))
+
+sns.boxplot(
+    data=customer_metrics.assign(
+        customer_aov=(
+            customer_metrics["total_spending"] /
+            customer_metrics["order_count"]
+        )
+    ),
+    x="customer_type",
+    y="customer_aov",
+    showfliers=False
+)
+
+plt.title("Customer AOV: One-Time vs Repeat Customers")
+plt.xlabel("Customer Type")
+plt.ylabel("Average Order Value (BRL)")
+plt.tight_layout()
+
+
+plt.figure(figsize=(8, 6))
+
+sns.heatmap(
+    rfm[["recency", "frequency", "monetary"]]
+    .corr(method="spearman"),
+    annot=True,
+    fmt=".4f",
+    cmap="coolwarm",
+    vmin=-1,
+    vmax=1,
+    center=0
+)
+
+plt.title("RFM Spearman Correlation Matrix")
+plt.tight_layout()
+
+
+
+# 9 - K-Means Clustering
+
+# 9.1 - Feature Preparation
+
+features = rfm[
+    ["recency", "frequency", "monetary"]
+].copy()
+
+log_features = np.log1p(features)
+
+scaler = StandardScaler()
+
+scaled_features = scaler.fit_transform(log_features)
+
+
+# 9.2 - Evaluate Cluster Counts
+
+clustering_results = []
+models = {}
+
+for k in range(2, 9):
+
+    model = KMeans(
+        n_clusters=k,
+        random_state=42,
+        n_init=10
+    )
+
+    labels = model.fit_predict(scaled_features)
+
+    score = silhouette_score(
+        scaled_features,
+        labels,
+        sample_size=5000,
+        random_state=42
+    )
+
+    clustering_results.append({
+        "k": k,
+        "inertia": model.inertia_,
+        "silhouette_score": score
+    })
+
+    models[k] = model
+
+clustering_results = pd.DataFrame(clustering_results)
+
+print("\n===== CLUSTER EVALUATION =====")
+print(clustering_results.round(4).to_string(index=False))
+
+
+# 9.3 - Elbow Method
+
+plt.figure(figsize=(9, 5))
+
+plt.plot(
+    clustering_results["k"],
+    clustering_results["inertia"],
+    marker="o"
+)
+
+plt.title("K-Means Elbow Method")
+plt.xlabel("Number of Clusters")
+plt.ylabel("Inertia")
+plt.grid(alpha=0.3)
+plt.tight_layout()
+
+
+# 9.4 - Silhouette Score
+
+plt.figure(figsize=(9, 5))
+
+plt.plot(
+    clustering_results["k"],
+    clustering_results["silhouette_score"],
+    marker="o",
+    color="seagreen"
+)
+
+plt.title("Silhouette Score by Cluster Count")
+plt.xlabel("Number of Clusters")
+plt.ylabel("Silhouette Score")
+plt.grid(alpha=0.3)
+plt.tight_layout()
+
+
+# 9.5 - Select Candidate Model
+
+best_k = int(
+    clustering_results.loc[
+        clustering_results["silhouette_score"].idxmax(),
+        "k"
+    ]
+)
+
+best_model = models[best_k]
+
+rfm["cluster"] = best_model.labels_
+
+print("\n===== CANDIDATE CLUSTER MODEL =====")
+print("Selected K:", best_k)
+
+
+# 9.6 - Cluster Profiling
+
+cluster_summary = rfm.groupby(
+    "cluster",
+    as_index=False
+).agg(
+    customer_count=("customer_unique_id", "nunique"),
+    average_recency=("recency", "mean"),
+    average_frequency=("frequency", "mean"),
+    average_monetary=("monetary", "mean"),
+    total_spending=("monetary", "sum")
+)
+
+cluster_summary["customer_share_pct"] = (
+    cluster_summary["customer_count"] / len(rfm) * 100
+)
+
+cluster_summary["spending_share_pct"] = (
+    cluster_summary["total_spending"] /
+    rfm["monetary"].sum() * 100
+)
+
+print("\n===== CLUSTER PROFILE =====")
+print(cluster_summary.round(2).to_string(index=False))
+
+
+# 9.7 - Compare RFM Segments and Clusters
+
+print("\n===== RFM SEGMENTS VS K-MEANS =====")
+
+print(
+    pd.crosstab(
+        rfm["segment"],
+        rfm["cluster"]
+    )
+)
+
+
+# 9.8 - Cluster Validation
+
+print("\n===== CLUSTER VALIDATION =====")
+
+print("Missing Clusters:", rfm["cluster"].isna().sum())
+
+print(
+    "Customer Count Difference:",
+    cluster_summary["customer_count"].sum() - len(rfm)
+)
 
 
 # Display all figures
