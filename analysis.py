@@ -1177,5 +1177,377 @@ print("Outlier Spending Share (%):",
           2
       ))
 
+# 6 - RFM Analysis
+
+# 6.2 - Reference Date
+
+last_purchase_date = (
+    rfm_data["order_purchase_timestamp"].max()
+)
+
+reference_date = (
+    last_purchase_date.normalize() +
+    pd.Timedelta(days=1)
+)
+
+print("\n===== RFM REFERENCE DATE =====")
+
+print("Last Purchase Date:", last_purchase_date)
+print("Reference Date:", reference_date)
+
+# 6.3.1 - Customer-Level RFM Aggregation
+
+rfm = rfm_data.groupby(
+    "customer_unique_id",
+    as_index=False
+).agg(
+    last_purchase=("order_purchase_timestamp", "max"),
+    frequency=("order_id", "nunique"),
+    monetary=("total_payment", "sum")
+)
+
+rfm["recency"] = (
+    reference_date -
+    rfm["last_purchase"].dt.normalize()
+).dt.days
+
+rfm = rfm[
+    [
+        "customer_unique_id",
+        "recency",
+        "frequency",
+        "monetary"
+    ]
+]
+
+print("\n===== RFM CUSTOMER TABLE =====")
+print(rfm.head(10).round(2).to_string(index=False))
+
+print("\nRFM Shape:", rfm.shape)
+
+
+# 6.3.2 - RFM Data Validation
+
+print("\n===== RFM VALIDATION =====")
+
+print("Total Customers:", len(rfm))
+print("Total Frequency:", rfm["frequency"].sum())
+print("Total Monetary:", round(rfm["monetary"].sum(), 2))
+
+print("\nMissing Values:")
+print(rfm.isna().sum())
+
+print("\nDuplicate Customers:",
+      rfm["customer_unique_id"].duplicated().sum())
+
+print("Invalid Recency:", (rfm["recency"] <= 0).sum())
+print("Invalid Frequency:", (rfm["frequency"] <= 0).sum())
+print("Invalid Monetary:", (rfm["monetary"] <= 0).sum())
+
+
+# 6.4.1 - RFM Descriptive Statistics
+
+rfm_columns = ["recency", "frequency", "monetary"]
+
+print("\n===== RFM DESCRIPTIVE STATISTICS =====")
+
+print(rfm[rfm_columns].describe().round(2))
+
+print("\n===== RFM SKEWNESS =====")
+
+print(rfm[rfm_columns].skew().round(4))
+
+print("\n===== RFM QUANTILES =====")
+
+print(
+    rfm[rfm_columns]
+    .quantile([0.20, 0.40, 0.60, 0.80])
+    .round(2)
+)
+
+
+# 6.5.1 - Recency and Monetary Scoring
+
+rfm["r_score"] = pd.qcut(
+    rfm["recency"],
+    q=5,
+    labels=[5, 4, 3, 2, 1]
+).astype(int)
+
+rfm["m_score"] = pd.qcut(
+    rfm["monetary"],
+    q=5,
+    labels=[1, 2, 3, 4, 5]
+).astype(int)
+
+print("\n===== RECENCY SCORE DISTRIBUTION =====")
+print(rfm["r_score"].value_counts().sort_index())
+
+print("\n===== MONETARY SCORE DISTRIBUTION =====")
+print(rfm["m_score"].value_counts().sort_index())
+
+print("\n===== RFM SCORING PREVIEW =====")
+print(rfm.head(10).round(2).to_string(index=False))
+
+
+# 6.5.2 - Frequency Scoring
+
+rfm["f_score"] = rfm["frequency"].clip(upper=5)
+
+print("\n===== FREQUENCY SCORE DISTRIBUTION =====")
+print(rfm["f_score"].value_counts().sort_index())
+
+# 6.5.3 - Combined RFM Score
+
+rfm["rfm_code"] = (
+    rfm["r_score"].astype(str) +
+    rfm["f_score"].astype(str) +
+    rfm["m_score"].astype(str)
+)
+
+rfm["rfm_total_score"] = (
+    rfm["r_score"] +
+    rfm["f_score"] +
+    rfm["m_score"]
+)
+
+print("\n===== COMBINED RFM SCORES =====")
+print(rfm.head(10).round(2).to_string(index=False))
+
+print("\n===== TOP 10 RFM CODES =====")
+print(rfm["rfm_code"].value_counts().head(10))
+
+
+# 6.5.4 - RFM Score Validation
+
+score_columns = ["r_score", "f_score", "m_score"]
+
+print("\n===== RFM SCORE VALIDATION =====")
+
+for column in score_columns:
+    invalid_scores = (~rfm[column].between(1, 5)).sum()
+
+    print(f"Invalid {column}: {invalid_scores}")
+
+print("Unique RFM Codes:", rfm["rfm_code"].nunique())
+
+print("Minimum Total Score:", rfm["rfm_total_score"].min())
+print("Maximum Total Score:", rfm["rfm_total_score"].max())
+
+print("Missing Scores:", rfm[score_columns].isna().sum().sum())
+
+
+
+# 7 - Customer Segmentation
+
+# 7.1 - Segmentation Rules
+
+r = rfm["r_score"]
+f = rfm["f_score"]
+m = rfm["m_score"]
+
+conditions = [
+    (r >= 4) & (f >= 2) & (m >= 4),
+    (r >= 3) & (f >= 2),
+    (r <= 2) & (f >= 2),
+    (r >= 4) & (f == 1) & (m >= 3),
+    (r == 5) & (f == 1),
+    (m == 5),
+    (r == 1) & (f == 1) & (m <= 2),
+    (r <= 2) & (f == 1)
+]
+
+segments = [
+    "Champions",
+    "Loyal Customers",
+    "At Risk",
+    "Potential Loyalists",
+    "New Customers",
+    "Big Spenders",
+    "Lost Customers",
+    "Hibernating"
+]
+
+# 7.2 - Segment Assignment
+
+rfm["segment"] = np.select(
+    conditions,
+    segments,
+    default="Need Attention"
+)
+
+print("\n===== SEGMENT DISTRIBUTION =====")
+print(rfm["segment"].value_counts())
+
+
+# 7.3 - Segment Performance Analysis
+
+segment_summary = rfm.groupby(
+    "segment",
+    as_index=False
+).agg(
+    customer_count=("customer_unique_id", "nunique"),
+    average_recency=("recency", "mean"),
+    average_frequency=("frequency", "mean"),
+    average_monetary=("monetary", "mean"),
+    median_monetary=("monetary", "median"),
+    total_orders=("frequency", "sum"),
+    total_spending=("monetary", "sum")
+)
+
+segment_summary["customer_share_pct"] = (
+    segment_summary["customer_count"] /
+    len(rfm) * 100
+)
+
+segment_summary["spending_share_pct"] = (
+    segment_summary["total_spending"] /
+    rfm["monetary"].sum() * 100
+)
+
+segment_summary["average_order_value"] = (
+    segment_summary["total_spending"] /
+    segment_summary["total_orders"]
+)
+
+segment_summary = segment_summary.sort_values(
+    "total_spending",
+    ascending=False
+)
+
+print("\n===== SEGMENT PERFORMANCE =====")
+print(segment_summary.round(2).to_string(index=False))
+
+
+# 7.4 - Segment Value Index
+
+segment_summary["value_index"] = (
+    segment_summary["spending_share_pct"] /
+    segment_summary["customer_share_pct"]
+)
+
+print("\n===== SEGMENT VALUE INDEX =====")
+
+print(
+    segment_summary[
+        [
+            "segment",
+            "customer_share_pct",
+            "spending_share_pct",
+            "value_index"
+        ]
+    ]
+    .sort_values("value_index", ascending=False)
+    .round(2)
+    .to_string(index=False)
+)
+
+
+# 7.5 - Segmentation Validation
+
+print("\n===== SEGMENT VALIDATION =====")
+
+print(
+    "Unassigned Customers:",
+    rfm["segment"].isna().sum()
+)
+
+print(
+    "Customer Count Difference:",
+    segment_summary["customer_count"].sum() - len(rfm)
+)
+
+print(
+    "Order Count Difference:",
+    segment_summary["total_orders"].sum() -
+    rfm["frequency"].sum()
+)
+
+print(
+    "Spending Difference:",
+    round(
+        segment_summary["total_spending"].sum() -
+        rfm["monetary"].sum(),
+        2
+    )
+)
+
+print(
+    "Total Customer Share (%):",
+    round(segment_summary["customer_share_pct"].sum(), 2)
+)
+
+print(
+    "Total Spending Share (%):",
+    round(segment_summary["spending_share_pct"].sum(), 2)
+)
+
+print(
+    "Unique Segments:",
+    rfm["segment"].nunique()
+)
+
+
+# 7.6 - Segment Visualization
+
+segment_charts = [
+    (
+        "customer_count",
+        "Customer Count by Segment",
+        "Customers",
+        "royalblue"
+    ),
+    (
+        "total_spending",
+        "Total Spending by Segment",
+        "Spending (BRL)",
+        "seagreen"
+    ),
+    (
+        "average_monetary",
+        "Average Customer Spending by Segment",
+        "Average Spending (BRL)",
+        "darkorange"
+    ),
+    (
+        "value_index",
+        "Customer Value Index by Segment",
+        "Value Index",
+        "purple"
+    )
+]
+
+for metric, title, xlabel, color in segment_charts:
+
+    chart_data = segment_summary.sort_values(
+        metric,
+        ascending=False
+    )
+
+    plt.figure(figsize=(12, 6))
+
+    sns.barplot(
+        data=chart_data,
+        x=metric,
+        y="segment",
+        color=color
+    )
+
+    if metric == "value_index":
+        plt.axvline(
+            x=1,
+            color="red",
+            linestyle="--",
+            label="Overall Average"
+        )
+        plt.legend()
+
+    plt.title(title)
+    plt.xlabel(xlabel)
+    plt.ylabel("Customer Segment")
+    plt.ticklabel_format(style="plain", axis="x")
+    plt.tight_layout()
+
+
 # Display all figures
 plt.show()
