@@ -7,6 +7,8 @@ from scipy.stats import mannwhitneyu, kruskal, spearmanr
 from sklearn.preprocessing import StandardScaler
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
+from sqlalchemy import create_engine, URL, text
+from getpass import getpass
 
 # 2.1 - Loading the Data
 
@@ -1882,6 +1884,53 @@ print(
     cluster_summary["customer_count"].sum() - len(rfm)
 )
 
+
+# 10 - PostgreSQL Data Transfer
+
+password = getpass("PostgreSQL password: ")
+
+url = URL.create(
+    "postgresql+psycopg2",
+    username="postgres",
+    password=password,
+    host="localhost",
+    port=5432,
+    database="customer_segmentation"
+)
+
+engine = create_engine(url)
+
+orders_export = rfm_data[
+    [
+        "order_id",
+        "customer_unique_id",
+        "order_purchase_timestamp",
+        "customer_city",
+        "customer_state",
+        "total_payment"
+    ]
+].copy()
+
+with engine.begin() as connection:
+    row_count = connection.execute(
+        text("SELECT COUNT(*) FROM public.orders_clean")
+    ).scalar_one()
+
+    if row_count == 0:
+        orders_export.to_sql(
+            "orders_clean",
+            connection,
+            schema="public",
+            if_exists="append",
+            index=False,
+            chunksize=5000
+        )
+
+        print("Data transfer completed successfully.")
+    else:
+        print("Table already contains data. Transfer skipped.")
+
+engine.dispose()
 
 # Display all figures
 plt.show()
