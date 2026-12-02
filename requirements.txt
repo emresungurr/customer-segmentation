@@ -20,3 +20,6 @@ SQLAlchemy==2.1.9
 threadpoolctl==3.8.0
 typing_extensions==4.16.0
 tzdata==2026.6
+
+streamlit==1.68.0
+plotly==7.2.0

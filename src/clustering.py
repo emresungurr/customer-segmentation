@@ -6,7 +6,7 @@ from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 
 
-def run_clustering(rfm):
+def fit_clusters(rfm):
     """Evaluate K-Means models and profile the selected clusters."""
     rfm = rfm.copy()
     # 9 - K-Means Clustering
@@ -56,6 +56,27 @@ def run_clustering(rfm):
 
     clustering_results = pd.DataFrame(clustering_results)
 
+    # 9.5 - Select Candidate Model
+
+    best_k = int(
+        clustering_results.loc[
+            clustering_results["silhouette_score"].idxmax(),
+            "k"
+        ]
+    )
+
+    best_model = models[best_k]
+
+    rfm["cluster"] = best_model.labels_
+
+    return rfm, clustering_results
+
+
+def run_clustering(rfm):
+    """Evaluate and visualize historical cluster profiles."""
+    rfm, clustering_results = fit_clusters(rfm)
+    best_k = rfm["cluster"].nunique()
+
     print("\n===== CLUSTER EVALUATION =====")
     print(clustering_results.round(4).to_string(index=False))
 
@@ -94,19 +115,6 @@ def run_clustering(rfm):
     plt.grid(alpha=0.3)
     plt.tight_layout()
 
-
-    # 9.5 - Select Candidate Model
-
-    best_k = int(
-        clustering_results.loc[
-            clustering_results["silhouette_score"].idxmax(),
-            "k"
-        ]
-    )
-
-    best_model = models[best_k]
-
-    rfm["cluster"] = best_model.labels_
 
     print("\n===== CANDIDATE CLUSTER MODEL =====")
     print("Selected K:", best_k)

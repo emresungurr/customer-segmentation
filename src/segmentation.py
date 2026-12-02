@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 import seaborn as sns
 
 
-def segment_customers(rfm):
+def assign_segments(rfm):
     """Assign RFM segments and summarize their performance."""
     rfm = rfm.copy()
     # 7 - Customer Segmentation
@@ -44,6 +44,12 @@ def segment_customers(rfm):
         default="Need Attention"
     )
 
+    return rfm
+
+
+def segment_customers(rfm):
+    """Profile and visualize the historical rule-based segments."""
+    rfm = assign_segments(rfm)
     print("\n===== SEGMENT DISTRIBUTION =====")
     print(rfm["segment"].value_counts())
 
