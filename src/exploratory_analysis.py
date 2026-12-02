@@ -1,0 +1,828 @@
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from scipy.stats import zscore
+
+
+def run_eda(rfm_data):
+    """Run exploratory analysis and return customer metrics."""
+    rfm_data = rfm_data.copy()
+    # 5 - Exploratory Data Analysis
+
+    # 5.1.1 - Orders per Customer
+
+    customer_orders = rfm_data.groupby(
+        "customer_unique_id", as_index=False
+    ).agg(
+        order_count=("order_id", "nunique")
+    )
+
+    print("\n===== ORDERS PER CUSTOMER =====")
+    print(customer_orders.head())
+    print("Shape:", customer_orders.shape)
+
+    # 5.1.2 - Purchase Frequency Distribution
+
+    frequency_distribution = customer_orders[
+        "order_count"
+    ].value_counts().sort_index()
+
+    print("\n===== PURCHASE FREQUENCY DISTRIBUTION =====")
+    print(frequency_distribution)
+
+    # 5.2.2 - Calculating Customer Metrics
+
+    total_customers = len(customer_orders)
+
+    one_time_customers = (
+        customer_orders["order_count"] == 1
+    ).sum()
+
+    repeat_customers = (
+        customer_orders["order_count"] > 1
+    ).sum()
+
+    repeat_customer_rate = (
+        repeat_customers / total_customers
+    ) * 100
+
+    one_time_customer_rate = (
+        one_time_customers / total_customers
+    ) * 100
+
+    average_orders_per_customer = (
+        customer_orders["order_count"].mean()
+    )
+
+    print("\n===== CUSTOMER METRICS =====")
+
+    print("Total Customers:", total_customers)
+    print("One-Time Customers:", one_time_customers)
+    print("Repeat Customers:", repeat_customers)
+
+    print("Repeat Customer Rate:",
+          round(repeat_customer_rate, 2), "%")
+
+    print("One-Time Customer Rate:",
+          round(one_time_customer_rate, 2), "%")
+
+    print("Average Orders per Customer:",
+          round(average_orders_per_customer, 4))
+
+    # 5.3.1 - Total Spending per Customer
+
+    customer_spending = rfm_data.groupby(
+        "customer_unique_id", as_index=False
+    ).agg(
+        total_spending=("total_payment", "sum")
+    )
+
+    print("\n===== CUSTOMER SPENDING =====")
+    print(customer_spending.head())
+    print("Shape:", customer_spending.shape)
+
+    # 5.3.2 - Customer Spending Statistics
+
+    print("\n===== CUSTOMER SPENDING STATISTICS =====")
+
+    print(
+        customer_spending["total_spending"]
+        .describe()
+        .round(2)
+    )
+
+    print("Spending Skewness:",
+          round(customer_spending["total_spending"].skew(), 2))
+
+    # 5.3.3 - Spending Aggregation Validation
+
+    original_total = rfm_data["total_payment"].sum()
+
+    customer_total = customer_spending["total_spending"].sum()
+
+    print("\n===== SPENDING VALIDATION =====")
+
+    print("Original Total:", round(original_total, 2))
+    print("Customer Total:", round(customer_total, 2))
+
+    print("Difference:",
+          round(original_total - customer_total, 2))
+
+    # 5.3.4 - Combining Customer Metrics
+
+    customer_metrics = pd.merge(
+        customer_orders,
+        customer_spending,
+        on="customer_unique_id",
+        how="inner",
+        validate="one_to_one"
+    )
+
+    print("\n===== COMBINED CUSTOMER METRICS =====")
+
+    print(customer_metrics.head().to_string(index=False))
+
+    print("Shape:", customer_metrics.shape)
+
+    print("Customer Difference:",
+          len(customer_orders) - len(customer_metrics))
+
+    # 5.3.5.1 - Creating Customer Groups
+
+    customer_metrics["customer_type"] = np.where(
+        customer_metrics["order_count"] > 1,
+        "Repeat",
+        "One-Time"
+    )
+
+    print("\n===== CUSTOMER GROUPS =====")
+    print(customer_metrics.head().to_string(index=False))
+
+    print("\nCustomer Type Distribution:")
+    print(customer_metrics["customer_type"].value_counts())
+
+    # 5.3.5.2 - Customer Group Comparison
+
+    group_summary = customer_metrics.groupby(
+        "customer_type"
+    ).agg(
+        customer_count=("customer_unique_id", "nunique"),
+        total_orders=("order_count", "sum"),
+        total_spending=("total_spending", "sum"),
+        average_spending=("total_spending", "mean"),
+        median_spending=("total_spending", "median")
+    )
+
+    print("\n===== CUSTOMER GROUP COMPARISON =====")
+    print(group_summary.round(2).to_string())
+
+    # 5.3.5.3 - Spending Contribution
+
+    group_summary["customer_share_pct"] = (
+        group_summary["customer_count"] /
+        group_summary["customer_count"].sum()
+    ) * 100
+
+    group_summary["spending_share_pct"] = (
+        group_summary["total_spending"] /
+        group_summary["total_spending"].sum()
+    ) * 100
+
+    print("\n===== CUSTOMER GROUP CONTRIBUTION =====")
+    print(group_summary.round(2).to_string())
+
+    # 5.3.5.4 - Average Order Value by Customer Type
+
+    group_summary["average_order_value"] = (
+        group_summary["total_spending"] /
+        group_summary["total_orders"]
+    )
+
+    print("\n===== AVERAGE ORDER VALUE BY CUSTOMER TYPE =====")
+
+    print(group_summary[
+        ["total_orders", "total_spending",
+         "average_spending", "average_order_value"]
+    ].round(2).to_string())
+
+    # 5.4.1 - Order Value Statistics
+
+    print("\n===== ORDER VALUE STATISTICS =====")
+
+    print(
+        rfm_data["total_payment"]
+        .describe()
+        .round(2)
+    )
+
+    print("Order Value Skewness:",
+          round(rfm_data["total_payment"].skew(), 2))
+
+
+    # 5.4.2 - Order Value Histogram
+
+    plt.figure(figsize=(10, 6))
+
+    sns.histplot(
+        data=rfm_data,
+        x="total_payment",
+        bins=50
+    )
+
+    plt.title("Order Value Distribution")
+    plt.xlabel("Order Value (BRL)")
+    plt.ylabel("Number of Orders")
+
+    plt.tight_layout()
+
+    # 5.4.3 - Zoomed Order Value Distribution
+
+    p99 = rfm_data["total_payment"].quantile(0.99)
+
+    print("\n===== ORDER VALUE PERCENTILE =====")
+    print("99th Percentile:", round(p99, 2))
+
+    plt.figure(figsize=(10, 6))
+
+    sns.histplot(
+        data=rfm_data[rfm_data["total_payment"] <= p99],
+        x="total_payment",
+        bins=50,
+        kde=True
+    )
+
+    plt.title("Order Value Distribution (Up to 99th Percentile)")
+    plt.xlabel("Order Value (BRL)")
+    plt.ylabel("Number of Orders")
+
+    plt.tight_layout()
+
+    # 5.4.4 - Log Transformation
+
+    log_order_values = np.log1p(
+        rfm_data["total_payment"]
+    )
+
+    print("\n===== LOG TRANSFORMATION =====")
+
+    print("Original Skewness:",
+          round(rfm_data["total_payment"].skew(), 2))
+
+    print("Transformed Skewness:",
+          round(log_order_values.skew(), 2))
+
+    plt.figure(figsize=(10, 6))
+
+    sns.histplot(
+        x=log_order_values,
+        bins=50,
+        kde=True
+    )
+
+    plt.title("Log-Transformed Order Value Distribution")
+    plt.xlabel("Log Order Value (ln(1 + BRL))")
+    plt.ylabel("Number of Orders")
+
+    plt.tight_layout()
+
+    # 5.5.1 - Date Range Analysis
+
+    first_order_date = rfm_data["order_purchase_timestamp"].min()
+
+    last_order_date = rfm_data["order_purchase_timestamp"].max()
+
+    analysis_period = (
+        last_order_date - first_order_date
+    ).days
+
+    print("\n===== DATE RANGE ANALYSIS =====")
+
+    print("First Order Date:", first_order_date)
+    print("Last Order Date:", last_order_date)
+    print("Analysis Period:", analysis_period, "days")
+
+    # 5.5.2 - Creating Year-Month Column
+
+    rfm_data["year_month"] = (
+        rfm_data["order_purchase_timestamp"]
+        .dt.to_period("M")
+    )
+
+    print("\n===== YEAR-MONTH COLUMN =====")
+
+    print(rfm_data[
+        ["order_purchase_timestamp", "year_month"]
+    ].head(10).to_string(index=False))
+
+    # 5.5.3 - Monthly Performance Metrics
+
+    monthly_metrics = rfm_data.groupby(
+        "year_month", as_index=False
+    ).agg(
+        total_spending=("total_payment", "sum"),
+        total_orders=("order_id", "nunique"),
+        unique_customers=("customer_unique_id", "nunique")
+    )
+
+    monthly_metrics["average_order_value"] = (
+        monthly_metrics["total_spending"] /
+        monthly_metrics["total_orders"]
+    )
+
+    print("\n===== MONTHLY PERFORMANCE METRICS =====")
+
+    print(
+        monthly_metrics.round({
+            "total_spending": 2,
+            "average_order_value": 2
+        }).to_string(index=False)
+    )
+
+    # 5.5.4 - Missing Month Detection
+
+    expected_months = pd.period_range(
+        start=monthly_metrics["year_month"].min(),
+        end=monthly_metrics["year_month"].max(),
+        freq="M"
+    )
+
+    missing_months = expected_months.difference(
+        monthly_metrics["year_month"]
+    )
+
+    print("\n===== MISSING MONTHS =====")
+    print("Expected Months:", len(expected_months))
+    print("Available Months:", len(monthly_metrics))
+    print("Missing Months:", len(missing_months))
+    print(missing_months)
+
+
+    # 5.5.5.1 - Calculating Monthly Growth
+
+    monthly_growth = monthly_metrics.set_index(
+        "year_month"
+    ).reindex(expected_months)
+
+    monthly_growth["spending_growth_pct"] = (
+        monthly_growth["total_spending"]
+        .pct_change(fill_method=None) * 100
+    )
+
+    monthly_growth["order_growth_pct"] = (
+        monthly_growth["total_orders"]
+        .pct_change(fill_method=None) * 100
+    )
+
+    monthly_growth["customer_growth_pct"] = (
+        monthly_growth["unique_customers"]
+        .pct_change(fill_method=None) * 100
+    )
+
+    print("\n===== MONTHLY GROWTH METRICS =====")
+
+    print(monthly_growth[
+        ["total_spending",
+         "spending_growth_pct",
+         "order_growth_pct",
+         "customer_growth_pct"]
+    ].round(2).to_string())
+
+
+    # 5.5.6.1 - Preparing Visualization Data
+
+    trend_data = monthly_growth.loc["2017-01":].copy()
+
+    trend_data["month"] = trend_data.index.to_timestamp()
+
+    print("\n===== TREND DATA =====")
+    print(trend_data.head().to_string())
+
+    # 5.5.6.2 - Monthly Spending Trend
+
+    plt.figure(figsize=(12, 6))
+
+    sns.lineplot(
+        data=trend_data,
+        x="month",
+        y="total_spending",
+        marker="o",
+        color="royalblue"
+    )
+
+    plt.title("Monthly Spending Trend")
+    plt.xlabel("Month")
+    plt.ylabel("Total Spending (BRL)")
+
+    plt.ticklabel_format(style="plain", axis="y")
+    plt.xticks(rotation=45)
+    plt.grid(alpha=0.3)
+
+    plt.tight_layout()
+
+
+    # 5.5.6.3 - Monthly Order Trend
+
+    plt.figure(figsize=(12, 6))
+
+    sns.lineplot(
+        data=trend_data,
+        x="month",
+        y="total_orders",
+        marker="o",
+        color="seagreen"
+    )
+
+    plt.title("Monthly Order Trend")
+    plt.xlabel("Month")
+    plt.ylabel("Number of Orders")
+
+    plt.xticks(rotation=45)
+    plt.grid(alpha=0.3)
+    plt.tight_layout()
+
+
+    # 5.5.6.4 - Monthly Customer Trend
+
+    plt.figure(figsize=(12, 6))
+
+    sns.lineplot(
+        data=trend_data,
+        x="month",
+        y="unique_customers",
+        marker="o",
+        color="darkorange"
+    )
+
+    plt.title("Monthly Customer Trend")
+    plt.xlabel("Month")
+    plt.ylabel("Number of Unique Customers")
+
+    plt.xticks(rotation=45)
+    plt.grid(alpha=0.3)
+
+    plt.tight_layout()
+
+
+    # 5.5.6.5 - Monthly AOV Trend
+
+    plt.figure(figsize=(12, 6))
+
+    sns.lineplot(
+        data=trend_data,
+        x="month",
+        y="average_order_value",
+        marker="o",
+        color="purple"
+    )
+
+    plt.title("Monthly Average Order Value")
+    plt.xlabel("Month")
+    plt.ylabel("Average Order Value (BRL)")
+
+    plt.xticks(rotation=45)
+    plt.grid(alpha=0.3)
+
+    plt.tight_layout()
+
+
+    # 5.5.7.3 - Pearson Correlation Matrix
+
+    correlation_data = trend_data[
+        [
+            "total_spending",
+            "total_orders",
+            "unique_customers",
+            "average_order_value"
+        ]
+    ]
+
+    pearson_corr = correlation_data.corr(
+        method="pearson"
+    )
+
+    print("\n===== PEARSON CORRELATION MATRIX =====")
+    print(pearson_corr.round(4).to_string())
+
+
+    # 5.5.7.4 - Spearman Correlation Matrix
+
+    spearman_corr = correlation_data.corr(
+        method="spearman"
+    )
+
+    print("\n===== SPEARMAN CORRELATION MATRIX =====")
+    print(spearman_corr.round(4).to_string())
+
+
+    # 5.5.7.5.1 - Pearson Correlation Heatmap
+
+    plt.figure(figsize=(10, 7))
+
+    sns.heatmap(
+        pearson_corr,
+        annot=True,
+        cmap="coolwarm",
+        fmt=".2f",
+        vmin=-1,
+        vmax=1,
+        center=0,
+        linewidths=0.5,
+        square=True
+    )
+
+    plt.title("Pearson Correlation Heatmap")
+    plt.xticks(rotation=45)
+    plt.yticks(rotation=0)
+
+    plt.tight_layout()
+
+
+    # 5.5.7.5.2 - Spearman Correlation Heatmap
+
+    plt.figure(figsize=(10, 7))
+
+    sns.heatmap(
+        spearman_corr,
+        annot=True,
+        cmap="coolwarm",
+        fmt=".2f",
+        vmin=-1,
+        vmax=1,
+        center=0,
+        linewidths=0.5,
+        square=True
+    )
+
+    plt.title("Spearman Correlation Heatmap")
+    plt.xticks(rotation=45)
+    plt.yticks(rotation=0)
+
+    plt.tight_layout()
+
+    # 5.6.2 - Geographic Data Validation
+
+    print("\n===== GEOGRAPHIC DATA VALIDATION =====")
+
+    print("Unique States:",
+          rfm_data["customer_state"].nunique())
+
+    print("Unique Cities:",
+          rfm_data["customer_city"].nunique())
+
+    print("Missing States:",
+          rfm_data["customer_state"].isna().sum())
+
+    print("Missing Cities:",
+          rfm_data["customer_city"].isna().sum())
+
+    print("\nAvailable States:")
+
+    print(sorted(rfm_data["customer_state"].dropna().unique()))
+
+
+    # 5.6.3 - Unique State-City Combinations
+
+    unique_locations = rfm_data[
+        ["customer_state", "customer_city"]
+    ].drop_duplicates()
+
+    print("\n===== UNIQUE LOCATIONS =====")
+    print("Unique City Names:",
+          rfm_data["customer_city"].nunique())
+
+    print("Unique State-City Combinations:",
+          len(unique_locations))
+
+
+    # 5.6.4.1 - State-Level Aggregation
+
+    state_metrics = rfm_data.groupby(
+        "customer_state",
+        as_index=False
+    ).agg(
+        unique_customers=("customer_unique_id", "nunique"),
+        total_orders=("order_id", "nunique"),
+        total_spending=("total_payment", "sum")
+    )
+
+    state_metrics["average_order_value"] = (
+        state_metrics["total_spending"] /
+        state_metrics["total_orders"]
+    )
+
+    state_metrics["average_customer_spending"] = (
+        state_metrics["total_spending"] /
+        state_metrics["unique_customers"]
+    )
+
+    state_metrics = state_metrics.sort_values(
+        "total_spending",
+        ascending=False
+    )
+
+    print("\n===== STATE-LEVEL PERFORMANCE =====")
+    print(state_metrics.round(2).to_string(index=False))
+
+
+    # 5.6.5.1 - Checking Aggregated Totals
+
+    state_customer_total = state_metrics["unique_customers"].sum()
+    state_order_total = state_metrics["total_orders"].sum()
+    state_spending_total = state_metrics["total_spending"].sum()
+
+    global_customer_total = rfm_data["customer_unique_id"].nunique()
+    global_order_total = rfm_data["order_id"].nunique()
+    global_spending_total = rfm_data["total_payment"].sum()
+
+    print("\n===== GEOGRAPHIC RECONCILIATION =====")
+
+    print("State Customer Total:", state_customer_total)
+    print("Global Customer Total:", global_customer_total)
+    print("Customer Difference:",
+          state_customer_total - global_customer_total)
+
+    print("\nState Order Total:", state_order_total)
+    print("Global Order Total:", global_order_total)
+    print("Order Difference:",
+          state_order_total - global_order_total)
+
+    print("\nState Spending Total:", round(state_spending_total, 2))
+    print("Global Spending Total:", round(global_spending_total, 2))
+    print("Spending Difference:",
+          round(state_spending_total - global_spending_total, 2))
+
+
+    # 5.6.5.2 - Multi-State Customers
+
+    customer_state_counts = rfm_data.groupby(
+        "customer_unique_id"
+    )["customer_state"].nunique()
+
+    multi_state_customers = customer_state_counts[
+        customer_state_counts > 1
+    ]
+
+    print("\n===== MULTI-STATE CUSTOMERS =====")
+
+    print("Multi-State Customers:",
+          len(multi_state_customers))
+
+    print("Multi-State Customer Rate (%):",
+          round(
+              len(multi_state_customers) /
+              global_customer_total * 100,
+              4
+          ))
+
+    print("\nState Count Distribution:")
+    print(customer_state_counts.value_counts().sort_index())
+
+    # 5.6.6.1 - Spending Share and Order Share
+
+    state_metrics["spending_share_pct"] = (
+        state_metrics["total_spending"] /
+        global_spending_total * 100
+    )
+
+    state_metrics["order_share_pct"] = (
+        state_metrics["total_orders"] /
+        global_order_total * 100
+    )
+
+    print("\n===== GEOGRAPHIC MARKET SHARE =====")
+
+    print(state_metrics[
+        [
+            "customer_state",
+            "total_spending",
+            "spending_share_pct",
+            "order_share_pct"
+        ]
+    ].round(2).to_string(index=False))
+
+    print("\nTotal Spending Share:",
+          round(state_metrics["spending_share_pct"].sum(), 2))
+
+    print("Total Order Share:",
+          round(state_metrics["order_share_pct"].sum(), 2))
+
+
+    # 5.6.6.2 - Geographic Concentration Ratio
+
+    top3_concentration = (
+        state_metrics["spending_share_pct"]
+        .nlargest(3)
+        .sum()
+    )
+
+    top5_concentration = (
+        state_metrics["spending_share_pct"]
+        .nlargest(5)
+        .sum()
+    )
+
+    print("\n===== GEOGRAPHIC CONCENTRATION =====")
+
+    print("Top 3 Concentration (%):",
+          round(top3_concentration, 2))
+
+    print("Top 5 Concentration (%):",
+          round(top5_concentration, 2))
+
+
+    # 5.6.6.3 - Herfindahl-Hirschman Index
+
+    spending_hhi = (
+        state_metrics["spending_share_pct"] ** 2
+    ).sum()
+
+    order_hhi = (
+        state_metrics["order_share_pct"] ** 2
+    ).sum()
+
+    minimum_hhi = 10000 / len(state_metrics)
+
+    print("\n===== GEOGRAPHIC HHI =====")
+
+    print("Spending HHI:", round(spending_hhi, 2))
+    print("Order HHI:", round(order_hhi, 2))
+    print("Minimum Possible HHI:", round(minimum_hhi, 2))
+    print("Maximum Possible HHI:", 10000)
+
+
+    # 5.6.7 - Geographic Visualization
+
+    geographic_charts = [
+        ("total_spending", "Total Spending by State",
+         "Total Spending (BRL)", "royalblue"),
+
+        ("unique_customers", "Unique Customers by State",
+         "Number of Customers", "seagreen"),
+
+        ("average_order_value", "Average Order Value by State",
+         "Average Order Value (BRL)", "darkorange")
+    ]
+
+    for metric, title, xlabel, color in geographic_charts:
+
+        top_states = state_metrics.nlargest(10, metric)
+
+        plt.figure(figsize=(12, 6))
+
+        sns.barplot(
+            data=top_states,
+            x=metric,
+            y="customer_state",
+            color=color
+        )
+
+        plt.title(title + " - Top 10")
+        plt.xlabel(xlabel)
+        plt.ylabel("State")
+
+        plt.ticklabel_format(style="plain", axis="x")
+        plt.tight_layout()
+
+
+    # 5.7.1.1 - IQR Outlier Detection
+
+    Q1 = rfm_data["total_payment"].quantile(0.25)
+    Q3 = rfm_data["total_payment"].quantile(0.75)
+
+    IQR = Q3 - Q1
+
+    lower_bound = Q1 - 1.5 * IQR
+    upper_bound = Q3 + 1.5 * IQR
+
+    iqr_outliers = rfm_data[
+        (rfm_data["total_payment"] < lower_bound) |
+        (rfm_data["total_payment"] > upper_bound)
+    ]
+
+    print("\n===== IQR OUTLIER ANALYSIS =====")
+
+    print("Q1:", round(Q1, 2))
+    print("Q3:", round(Q3, 2))
+    print("IQR:", round(IQR, 2))
+    print("Lower Bound:", round(lower_bound, 2))
+    print("Upper Bound:", round(upper_bound, 2))
+
+    print("Outlier Count:", len(iqr_outliers))
+
+    print("Outlier Rate (%):",
+          round(len(iqr_outliers) / len(rfm_data) * 100, 2))
+
+    print("Outlier Spending Share (%):",
+          round(
+              iqr_outliers["total_payment"].sum() /
+              rfm_data["total_payment"].sum() * 100,
+              2
+          ))
+
+
+    # 5.7.2.1 - Z-Score Outlier Detection
+
+    rfm_data["payment_zscore"] = zscore(
+        rfm_data["total_payment"]
+    )
+
+    zscore_outliers = rfm_data[
+        rfm_data["payment_zscore"].abs() > 3
+    ]
+
+    print("\n===== Z-SCORE OUTLIER ANALYSIS =====")
+
+    print("Outlier Count:", len(zscore_outliers))
+
+    print("Outlier Rate (%):",
+          round(len(zscore_outliers) / len(rfm_data) * 100, 2))
+
+    print("Outlier Spending Share (%):",
+          round(
+              zscore_outliers["total_payment"].sum() /
+              rfm_data["total_payment"].sum() * 100,
+              2
+          ))
+
+    return customer_metrics
